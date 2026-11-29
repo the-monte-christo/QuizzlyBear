@@ -11,7 +11,8 @@ Fragetypen ist [beispiel-quiz.json](beispiel-quiz.json), hochladbar als
 > Erzeuge ein Quiz im QuizzlyBear-Format zum Thema **[THEMA]** mit **[ANZAHL]** Fragen auf Deutsch.
 > Halte dich exakt an die folgende Formatbeschreibung. Gib ausschließlich gültiges JSON aus, ohne
 > Kommentare und ohne Text davor oder danach. Mische die Fragetypen. Verwende die Typen `pin` und
-> `circle` nur, wenn ich dir Bilder samt Koordinaten nenne. Prüfe jede Lösung auf Richtigkeit.
+> `circle` nur, wenn ich dir Bilder samt Koordinaten nenne. Ein Bild (`image`) darf bei jedem
+> Fragetyp stehen; setze es nur, wenn ich dir Bilder nenne. Prüfe jede Lösung auf Richtigkeit.
 
 ## Hochladen
 
@@ -22,6 +23,11 @@ Fragetypen ist [beispiel-quiz.json](beispiel-quiz.json), hochladbar als
 
 Bilder werden beim Upload auf höchstens 1280 px verkleinert und als WebP gespeichert. Erlaubt sind
 JPEG, PNG, WebP, GIF und AVIF.
+
+**Ein Bild geht bei jedem Fragetyp.** Pflicht ist es nur bei `pin` und `circle`, weil dort auf
+dem Bild getippt wird. Bei allen anderen Typen steht es auf dem großen Bildschirm neben den
+Antworten, egal ob Hoch- oder Querformat. Auf dem Handy ist es während der Lesezeit groß zu sehen
+und danach als Vorschau neben dem Fragetext; ein Tipp darauf zeigt es in voller Größe.
 
 ## Grundgerüst
 
@@ -50,18 +56,31 @@ Unbekannte Felder sind ein Fehler. Das fängt Tippfehler wie `"tyme"` statt `"ti
 | `type` | ja | einer der neun Fragetypen unten |
 | `text` | ja | Fragetext, 1–300 Zeichen, ideal bis etwa 120 |
 | `answer` | ja | Objekt, dessen Felder vom Typ abhängen |
-| `image` | nur bei `pin` und `circle` | Bild zur Frage (Pfad im ZIP oder URL) |
-| `time` | nein | Antwortzeit in Sekunden, 5–300, Standard 20 |
+| `image` | nein, außer bei `pin` und `circle` | Bild zur Frage, bei jedem Fragetyp möglich (Pfad im ZIP oder URL) |
+| `time` | nein | Antwortzeit in Sekunden, 5–300, Standard 20. Sie beginnt erst nach der Lesezeit |
+| `readTime` | nein | eigene Lesezeit dieser Frage in Sekunden, 0–30 (`0` = keine). Ohne Angabe gilt `settings.timing.readTime`. Nur nötig, wenn eine Frage aus der Reihe fällt |
 | `points` | nein | Maximalpunkte, 0–5000, Standard 1000 (doppelte Punkte: 2000) |
 | `explanation` | nein | ein Satz, der bei der Auflösung unter der Frage erscheint, bis 200 Zeichen |
 | `id` | nein | eindeutige Kennung aus Buchstaben, Ziffern, `-` und `_`. Nötig, wenn eine spätere Frage auf eine Umfrage verweist |
 
 Richtwerte für `time`: 15–20 s für einfache Auswahl, 25–30 s für Sortieren, Zuordnen und Schätzen.
+Die Zeit zum Lesen der Frage muss darin nicht stecken, dafür gibt es die Lesezeit.
+
+## Ablauf einer Frage
+
+1. **Countdown** (3 Sekunden): Fragetyp und Hinweis.
+2. **Lesezeit:** Die Frage steht da, mit Bild, aber noch ohne Antworten. Niemand kann tippen, die
+   Uhr läuft nicht. Der Host kann mit „Weiter“ abkürzen, sobald alle gelesen haben.
+3. **Antwortzeit:** Die Antworten erscheinen, die Uhr läuft (`time`). Erst ab hier zählt die
+   Antwortdauer für die Punkte.
+4. **Auflösung**, danach die Zwischen-Rangliste.
+
+Wie lang die Lesezeit ist, steht in `settings.timing.readTime` (siehe [Einstellungen](#einstellungen)).
 
 ## Punkte
 
 - **Zeitbasiert** (`mcsa`, `mcma`, `order`, `match`): `Punkte = round(Maximalpunkte · (1 − t/T/2) · Anteil)`.
-  `t` ist die Antwortdauer, `T` die Antwortzeit. Sofort geantwortet gibt volle Punkte, in letzter
+  `t` ist die Antwortdauer ab dem Erscheinen der Antworten (die Lesezeit zählt nicht mit), `T` die Antwortzeit. Sofort geantwortet gibt volle Punkte, in letzter
   Sekunde die Hälfte. `Anteil` ist bei `mcsa` 0 oder 1, bei den anderen der Teil, der richtig ist.
 - **Nähebasiert** (`estimate`, `interval`, `pin`, `circle`): `Punkte = round(Maximalpunkte · Anteil)`,
   unabhängig von der Zeit.
@@ -269,6 +288,7 @@ Alle Angaben sind optional. Hier stehen die Standardwerte:
 
 ```json
 "settings": {
+  "timing": { "readTime": "auto" },
   "phone": { "showQuestion": true, "showAnswerText": true },
   "streak": { "bonus": 0, "max": 500 },
   "ranking": { "reveal": [3, 2, 1], "tiebreak": ["correct", "time", "streak"], "top": 5 }
@@ -277,6 +297,7 @@ Alle Angaben sind optional. Hier stehen die Standardwerte:
 
 | Feld | Bedeutung |
 | --- | --- |
+| `timing.readTime` | **Lesezeit** vor der Antwortzeit, für alle Fragen. `"auto"`: nach Textlänge, 3 bis 12 Sekunden (60 Zeichen ≈ 5 s, 120 Zeichen ≈ 8 s, mit Bild 1,5 s mehr). Eine Zahl von 1 bis 30: feste Sekunden. `0`: keine Lesezeit, die Antworten erscheinen sofort. Der Host kann das im Spiel umstellen |
 | `phone.showQuestion` | `true`: Fragetext und Fragebild erscheinen auch auf dem Handy. `false`: Die Frage steht nur auf dem großen Bildschirm. Der Host kann das im Spiel umschalten |
 | `phone.showAnswerText` | `false`: Auf dem Handy erscheinen bei Auswahlfragen nur Farbe und Symbol |
 | `streak.bonus` | Bonuspunkte je Serien-Stufe ab der zweiten richtigen Antwort in Folge. `100` bedeutet: 2 in Folge +100, 3 in Folge +200 usw. `0` = kein Bonus |
@@ -296,6 +317,7 @@ Alle Angaben sind optional. Hier stehen die Standardwerte:
 - Zahlen stehen ohne Anführungszeichen: `"correct": 71`, nicht `"correct": "71"`.
 - Kein Komma nach dem letzten Eintrag einer Liste oder eines Objekts.
 - Bildpfade wie `img/foto.jpg` funktionieren nur im ZIP. In einer reinen `quiz.json` muss eine URL stehen.
+- `"auto"` bei `timing.readTime` steht in Anführungszeichen, eine feste Sekundenzahl nicht: `"readTime": 8`.
 
 Beim Upload nennt die Quizmaster-Seite jeden Fehler mit Fundstelle, zum Beispiel
 „Frage 3 (mcsa) · answer.correct: Hier wird eine ganze Zahl erwartet.“

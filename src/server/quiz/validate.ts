@@ -75,6 +75,7 @@ function explain(e: ErrorObject): string | null {
       return 'Erlaubt sind nur Buchstaben, Ziffern, Binde- und Unterstrich (höchstens 40 Zeichen).';
     case 'oneOf':
     case 'anyOf':
+      if (e.instancePath.endsWith('/timing/readTime')) return 'Erlaubt sind "auto" oder eine ganze Zahl von 0 bis 30 (Sekunden).';
       return 'Der Wert hat keine der erlaubten Formen (siehe Format-Beschreibung).';
     default:
       return e.message ?? 'Ungültiger Wert.';

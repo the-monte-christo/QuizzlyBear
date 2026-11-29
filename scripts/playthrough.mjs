@@ -1,7 +1,8 @@
 // Spielt eine komplette Runde im echten Browser durch (Edge, headless) und legt Screenshots ab.
 // Ende-zu-Ende-Test und Sichtkontrolle von Host-Screen und Handy-App in einem:
 // Jeder Fragetyp wird wirklich bedient (tippen, sortieren, Regler ziehen, Punkt und Kreis setzen),
-// ein Handy lädt mitten in einer Frage neu (Reconnect), eines ändert seine Antwort.
+// ein Handy lädt mitten in einer Frage neu (Reconnect), eines ändert seine Antwort. Geprüft wird
+// auch die Lesezeit (erst nur die Frage, dann die Antworten) und das Vergrößern des Fragebilds.
 //
 //   npm run dev            (in einem zweiten Terminal)
 //   node scripts/playthrough.mjs [--base http://localhost:5173] [--quiz "Titel"] [--players 4] [--4k] [--out screenshots]
@@ -180,6 +181,28 @@ for (let q = 1; ; q++) {
   await host.waitForSelector('.q .head', { timeout: 8000 });
   const kind = (await host.locator('.q .kind').textContent()).trim();
   const slug = kind.toLowerCase().replace(/[^a-zäöü]+/g, '-');
+
+  // Lesezeit (im Demo-Quiz automatisch nach Textlänge): Erst steht nur die Frage da
+  check((await host.locator('.q.reading').count()) === 1, `Frage ${q} beginnt mit der Lesezeit`);
+  if (await host.locator('.q.reading').count()) {
+    await phones[0].waitForSelector('.read', { timeout: 3000 }).catch(() => {});
+    check((await host.locator('.q .grid .opt, .q .pic').count()) === 0, 'Host zeigt in der Lesezeit noch keine Antworten');
+    check((await phones[0].locator('.grid .opt, .pad, .sort, .bar').count()) === 0, 'Handy zeigt in der Lesezeit noch keine Antworten');
+    check((await phones[0].locator('.qtext').count()) === 1, 'Handy zeigt in der Lesezeit die Frage');
+    if (q <= 2) {
+      await host.waitForTimeout(500);
+      await snap(host, `host-q${q}-lesezeit`);
+      await snap(phones[0], `phone-q${q}-lesezeit`);
+    }
+    if (q === 3) {
+      // Der Host kürzt ab: „Antworten zeigen“
+      check((await host.locator('.btn.next').textContent()).includes('Antworten zeigen'), 'Weiter-Knopf kürzt die Lesezeit ab');
+      await host.keyboard.press('Space');
+      await host.waitForSelector('.q:not(.reading) .head', { timeout: 2500 });
+      await phones[0].waitForSelector('.grid .opt', { timeout: 2500 });
+    }
+    await host.waitForSelector('.q:not(.reading) .head', { timeout: 20_000 });
+  }
   await host.waitForTimeout(1000);
   await snap(host, `host-q${q}-${slug}`);
   await snap(phones[0], `phone-q${q}-${slug}`);
@@ -201,6 +224,16 @@ for (let q = 1; ; q++) {
     await boxes.nth(1).check();
     await phones[0].waitForSelector('.qtext');
     await host.click('button[aria-label="Einstellungen"]');
+  }
+
+  if (q === 2) {
+    // Fragebild auf dem Handy: Vorschau antippen, groß ansehen, wieder schließen
+    await phones[0].click('.qtext .shot');
+    await phones[0].waitForSelector('.lightbox img');
+    await phones[0].waitForTimeout(200);
+    await snap(phones[0], 'phone-bild-gross');
+    await phones[0].click('.lightbox');
+    check((await phones[0].locator('.lightbox').count()) === 0, 'Großes Bild lässt sich wieder schließen');
   }
 
   for (let i = 0; i < phones.length; i++) {

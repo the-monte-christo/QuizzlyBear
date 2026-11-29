@@ -3,6 +3,7 @@
   "title": "QuizzlyBear-Demo: alle Fragetypen",
   "description": "Elf Fragen, jeder Fragetyp mindestens einmal – zum Ausprobieren und als Vorlage.",
   "settings": {
+    "timing": { "readTime": "auto" },
     "phone": { "showQuestion": true, "showAnswerText": true },
     "streak": { "bonus": 100, "max": 500 },
     "ranking": { "reveal": [3, 2, 1], "tiebreak": ["correct", "time", "streak"], "top": 5 }

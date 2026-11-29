@@ -87,6 +87,44 @@ describe('validateQuiz', () => {
 });
 
 describe('Konfiguration', () => {
+  it('prüft die Lesezeit: „auto“ oder 0 bis 30 Sekunden, global und je Frage', () => {
+    const q = base() as any;
+    q.settings = { timing: { readTime: 'auto' } };
+    q.questions[0].readTime = 0;
+    expect(validateQuiz(q)).toEqual([]);
+    q.settings.timing.readTime = 8;
+    expect(validateQuiz(q)).toEqual([]);
+
+    q.settings.timing.readTime = 'lang';
+    q.questions[0].readTime = 31;
+    const errors = validateQuiz(q);
+    expect(errors).toContainEqual({
+      path: 'settings.timing.readTime',
+      message: 'Erlaubt sind "auto" oder eine ganze Zahl von 0 bis 30 (Sekunden).',
+    });
+    expect(errors).toContainEqual({ path: 'Frage 1 (mcsa) · readTime', message: 'Der Wert darf höchstens 30 sein.' });
+  });
+
+  it('erlaubt ein Bild bei jedem Fragetyp und verlangt es nur bei pin und circle', () => {
+    const answers: Record<string, unknown> = {
+      mcsa: { options: ['a', 'b'], correct: 0 },
+      mcma: { options: ['a', 'b', 'c'], correct: [0, 1] },
+      order: { items: ['a', 'b', 'c'] },
+      match: { pairs: [{ left: 'a', right: '1' }, { left: 'b', right: '2' }] },
+      estimate: { min: 0, max: 10, correct: 5 },
+      interval: { min: 0, max: 10, correct: 5 },
+      poll: { options: ['a', 'b'] },
+      pin: { x: 0.5, y: 0.5 },
+      circle: { x: 0.5, y: 0.5 },
+    };
+    const types = Object.keys(answers);
+    const withImage = { title: 'Bilder', questions: types.map((type) => ({ type, text: 'Was?', image: 'img/a.jpg', answer: answers[type] })) };
+    expect(validateQuiz(withImage)).toEqual([]);
+
+    const without = { title: 'Ohne', questions: types.map((type) => ({ type, text: 'Was?', answer: answers[type] })) };
+    expect(validateQuiz(without).map((e) => e.path)).toEqual(['Frage 8 (pin) · image', 'Frage 9 (circle) · image']);
+  });
+
   it('fällt bei leeren oder unsinnigen Zahlen auf den Standardwert zurück', () => {
     expect(positive(undefined, 40)).toBe(40);
     expect(positive('', 40)).toBe(40);

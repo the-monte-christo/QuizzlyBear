@@ -43,6 +43,7 @@
       case 'lobby':
         return 'Quiz starten';
       case 'question':
+        if (game.reading) return 'Antworten zeigen'; // Lesezeit abkürzen
         return s.phase === 'locked' ? null : 'Frage beenden';
       case 'reveal':
         if (s.isLast) return 'Zur Siegerehrung';
@@ -58,7 +59,7 @@
   const quiet = $derived(view === 'question');
 
   function onkey(e: KeyboardEvent) {
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight' || e.key === 'PageDown') {
       e.preventDefault();
       if (nextLabel && !e.repeat) game.next();
@@ -73,6 +74,14 @@
   }
 
   let menu = $state(false);
+
+  // Lesezeit: feste Auswahl; ein anderer Wert aus der quiz.json erscheint zusätzlich in der Liste
+  const READ_CHOICES = [3, 5, 8, 10, 15, 20];
+  const readChoices = $derived(
+    s && typeof s.readTime === 'number' && s.readTime > 0 && !READ_CHOICES.includes(s.readTime)
+      ? [...READ_CHOICES, s.readTime].sort((a, b) => a - b)
+      : READ_CHOICES,
+  );
 </script>
 
 <svelte:window onkeydown={onkey} />
@@ -123,6 +132,20 @@
             />
             Antworttexte anzeigen <small>(sonst nur Farbe + Symbol)</small>
           </label>
+          <h3><Icon name="eye" /> Lesezeit</h3>
+          <label>
+            <select
+              value={String(s.readTime)}
+              onchange={(e) => game.setReadTime(e.currentTarget.value === 'auto' ? 'auto' : Number(e.currentTarget.value))}
+            >
+              <option value="auto">Automatisch (nach Textlänge)</option>
+              <option value="0">Aus – Antworten sofort</option>
+              {#each readChoices as sec (sec)}
+                <option value={String(sec)}>{sec} Sekunden</option>
+              {/each}
+            </select>
+          </label>
+          <small>Erst steht nur die Frage da, dann kommen die Antworten und die Uhr läuft. Gilt ab der nächsten Frage; „Weiter“ kürzt ab.</small>
           <a href="/admin/">Zur Quiz-Übersicht</a>
         </div>
       {/if}
@@ -264,6 +287,18 @@
     width: 1.5rem;
     height: 1.5rem;
     accent-color: var(--a0);
+  }
+  .menu select {
+    flex: 1;
+    padding: 0.35rem 0.6rem;
+    border: 0.16rem solid var(--ink);
+    border-radius: 0.7rem;
+    background: var(--paper);
+    font: inherit;
+    color: inherit;
+  }
+  .menu h3:not(:first-child) {
+    margin-top: 0.4rem;
   }
   .menu a {
     color: var(--a0);

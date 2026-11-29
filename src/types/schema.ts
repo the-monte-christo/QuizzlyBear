@@ -1,6 +1,6 @@
 // Baut das vollständige JSON-Schema für quiz.json aus den Fragetyp-Modulen.
 // `npm run build:schema` schreibt es nach /schema/quiz.schema.json; der Server validiert damit.
-import { QUESTION_TYPES, TIEBREAKS } from '../shared/quiz';
+import { QUESTION_TYPES, READ_MAX, TIEBREAKS } from '../shared/quiz';
 import { TYPES } from './index';
 import { TYPE_LABELS } from './labels';
 
@@ -40,14 +40,21 @@ export function buildQuizSchema(): Record<string, unknown> {
         minLength: 1,
         maxLength: 2000,
         description:
-          'Optionales Bild: im ZIP ein Pfad relativ zur quiz.json (z. B. „img/karte.jpg“), in einer reinen quiz.json eine http(s)-URL. Pflicht bei den Typen pin und circle.',
+          'Bild zur Frage, bei JEDEM Fragetyp möglich: im ZIP ein Pfad relativ zur quiz.json (z. B. „img/karte.jpg“), in einer reinen quiz.json eine http(s)-URL. Bei den Typen pin und circle ist es Pflicht, bei allen anderen freiwillig.',
       },
       time: {
         type: 'integer',
         minimum: 5,
         maximum: 300,
         default: 20,
-        description: 'Antwortzeit in Sekunden (Standard 20).',
+        description: 'Antwortzeit in Sekunden (Standard 20). Sie beginnt erst nach der Lesezeit.',
+      },
+      readTime: {
+        type: 'integer',
+        minimum: 0,
+        maximum: READ_MAX,
+        description:
+          'Eigene Lesezeit dieser Frage in Sekunden (0 = keine). Ohne Angabe gilt settings.timing.readTime. Nur nötig, wenn eine Frage aus der Reihe fällt.',
       },
       points: {
         type: 'integer',
@@ -84,6 +91,19 @@ export function buildQuizSchema(): Record<string, unknown> {
         description: 'Optionale Einstellungen. Alles Weggelassene bekommt den Standardwert.',
         additionalProperties: false,
         properties: {
+          timing: {
+            type: 'object',
+            additionalProperties: false,
+            description: 'Zeitlicher Ablauf jeder Frage.',
+            properties: {
+              readTime: {
+                oneOf: [{ const: 'auto' }, { type: 'integer', minimum: 0, maximum: READ_MAX }],
+                default: 'auto',
+                description:
+                  'Lesezeit: Erst steht nur die Frage (mit Bild) da, die Antworten erscheinen danach, und erst dann läuft die Antwortzeit. „auto“ = nach Textlänge (3 bis 12 Sekunden), eine Zahl = feste Sekunden für alle Fragen, 0 = keine Lesezeit. Der Host kann das im Spiel umstellen und die Lesezeit mit „Weiter“ abkürzen.',
+              },
+            },
+          },
           phone: {
             type: 'object',
             additionalProperties: false,

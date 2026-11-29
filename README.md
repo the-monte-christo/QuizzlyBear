@@ -65,11 +65,19 @@ Beispiel für die Einstellungen:
 
 ```json
 "settings": {
+  "timing": { "readTime": "auto" },
   "phone": { "showQuestion": true, "showAnswerText": true },
   "streak": { "bonus": 100, "max": 500 },
   "ranking": { "reveal": [3, 2, 1], "tiebreak": ["correct", "time", "streak"], "top": 5 }
 }
 ```
+
+`timing.readTime` ist die Lesezeit: Erst steht nur die Frage da (mit Bild), dann erscheinen die
+Antworten, und erst dann läuft die Uhr. `"auto"` richtet sich nach der Textlänge (3 bis 12 Sekunden),
+eine Zahl legt feste Sekunden fest, `0` schaltet sie ab. Der Host kann sie im Spiel umstellen und
+mit „Weiter“ abkürzen.
+
+Ein Bild (`image`) geht bei jedem Fragetyp; Pflicht ist es nur bei `pin` und `circle`.
 
 `ranking.reveal` ist die Siegerreihenfolge: die Plätze in der Reihenfolge, in der der Host sie
 bei der Siegerehrung enthüllt. Handys auf einem dieser Plätze sehen ihren Platz erst, wenn er auf
@@ -90,11 +98,12 @@ scripts/      Asset-Build, Schema-Build, Seed, Browser-Durchlauf
 deploy/       Compose, deploy.sh und nginx für den Server
 ```
 
-**Spielablauf** (`src/server/game/game.ts`): Lobby → je Frage Countdown (3 s) → Frage → Sperre →
-Auflösung → Rangliste → … → Siegerehrung. Der Server ist ein Zustandsautomat und schickt bei jedem
+**Spielablauf** (`src/server/game/game.ts`): Lobby → je Frage Countdown (3 s) → Lesezeit → Frage →
+Sperre → Auflösung → Rangliste → … → Siegerehrung. Der Server ist ein Zustandsautomat und schickt bei jedem
 Phasenwechsel den vollständigen Zustand.
 
-**Timing:** Die Frage geht schon mit dem Countdown an die Geräte. Aufgedeckt wird lokal. Das Handy
+**Timing:** Die Frage geht schon mit dem Countdown an die Geräte. Aufgedeckt wird lokal: erst die
+Frage, nach der Lesezeit die Antworten. Das Handy
 misst die Antwortdauer mit `performance.now()` vom Erscheinen der Antworten bis zum Tap und schickt
 sie mit. Nach Ablauf der Zeit nimmt der Server noch eine Sekunde lang rechtzeitig getippte Antworten an.
 

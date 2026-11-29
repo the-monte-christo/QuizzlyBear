@@ -3,6 +3,8 @@
   // Auflösung dieselbe Instanz, damit sie ihren Übergang selbst animieren kann.
   import Icon from '../lib/Icon.svelte';
   import { HOST_REVEAL, pick, type Mood } from '../lib/moods';
+  import Picture from '../lib/Picture.svelte';
+  import ReadBar from '../lib/ReadBar.svelte';
   import Sticker from '../lib/Sticker.svelte';
   import TimerBar from '../lib/TimerBar.svelte';
   import { HOST_UI } from '../../types/host';
@@ -13,7 +15,11 @@
   const q = $derived(s.question!);
   const reveal = $derived(s.phase === 'reveal' ? (s.reveal ?? null) : null);
   const Ui = $derived(HOST_UI[q.type]);
+  // Bild-Typen (pin, circle) zeigen ihr Bild selbst – außer in der Lesezeit, da gibt es noch nichts zu tippen
   const ownImage = $derived(q.type === 'pin' || q.type === 'circle');
+  // Lesezeit: Frage (und Bild) stehen da, die Antworten kommen erst danach
+  const reading = $derived(game.reading && s.phase !== 'locked' && !reveal);
+  const showImage = $derived(!!q.image && (reading || !ownImage));
   const online = $derived(s.players.filter((p) => p.connected).length);
   const textSize = $derived(q.text.length > 150 ? 's' : q.text.length > 80 ? 'm' : 'l');
 
@@ -43,7 +49,7 @@
   });
 </script>
 
-<div class="q">
+<div class="q" class:reading>
   <div class="head card size-{textSize}" class:has-note={reveal?.explanation}>
     <span class="kind pill">{TYPE_LABELS[q.type].label}</span>
     <h2>{q.text}</h2>
@@ -65,6 +71,11 @@
           <Sticker name={reaction.art} class="pop-in" />
         </div>
       {/if}
+    {:else if reading}
+      <div class="timer">
+        <ReadBar until={game.openAt} />
+      </div>
+      <span class="pill soon">Gleich kommen die Antworten</span>
     {:else}
       <div class="timer">
         <TimerBar deadline={game.deadline} total={q.time * 1000} frozen={s.phase === 'locked'} />
@@ -77,13 +88,21 @@
     {/if}
   </div>
 
-  <div class="body" class:with-image={q.image && !ownImage}>
-    {#if q.image && !ownImage}
-      <div class="image drop-in">
-        <img src={q.image.src} alt="" width={q.image.w} height={q.image.h} />
+  <div class="body" class:with-image={showImage}>
+    {#if showImage && q.image}
+      <!-- bleibt von der Lesezeit bis zur Auflösung dasselbe Element: erst groß und allein, dann neben den Antworten -->
+      <div class="image drop-in" class:solo={reading}>
+        <Picture image={q.image} />
       </div>
     {/if}
-    {#if Ui}
+    {#if reading}
+      {#if !q.image}
+        <div class="wait">
+          <Sticker name="bear-think" class="bob" />
+          <p class="plate">Erst in Ruhe lesen …</p>
+        </div>
+      {/if}
+    {:else if Ui}
       {#key q.index}
         <Ui {q} {reveal} />
       {/key}
@@ -172,20 +191,29 @@
   .image {
     flex: 0 1 44%;
     min-width: 0;
-    display: grid;
-    place-items: center;
+    min-height: 0;
+    /* Luft für Rahmen, Schatten und die leichte Schräglage */
+    padding: 0.4rem 0.6rem 1rem;
     --tilt: -1deg;
   }
-  .image img {
-    max-width: 100%;
-    max-height: 100%;
-    width: auto;
-    height: auto;
-    object-fit: contain;
-    border: 0.26rem solid var(--ink);
-    border-radius: 1.6rem;
-    box-shadow: var(--drop-l);
-    background: #fff;
+  .image.solo {
+    flex: 1;
+  }
+  .soon {
+    background: var(--paper);
+  }
+  .wait {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1.2rem;
+    font-size: 2.2rem;
+    font-weight: 650;
+  }
+  .wait :global(.sticker) {
+    width: 16rem;
   }
   .unsupported {
     margin: auto;

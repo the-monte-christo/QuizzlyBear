@@ -20,7 +20,9 @@
     | 'upload'
     | 'minus'
     | 'plus'
-    | 'send';
+    | 'send'
+    | 'eye'
+    | 'zoom';
 </script>
 
 <script lang="ts">
@@ -70,6 +72,10 @@
     <path class="s" d="M5.500 12h13M12 5.500v13" />
   {:else if name === 'send'}
     <path class="f" d="M3.200 3.600l18.300 7.500a1 1 0 010 1.800L3.200 20.400a.7.700 0 01-.9-.9L4.800 12 2.300 4.500a.7.700 0 01.9-.9z" />
+  {:else if name === 'eye'}
+    <path class="o" d="M2 12c2.600-4.500 6-6.800 10-6.800s7.400 2.300 10 6.800c-2.600 4.500-6 6.800-10 6.800S4.600 16.500 2 12z" /><circle class="f" cx="12" cy="12" r="3.200" />
+  {:else if name === 'zoom'}
+    <circle class="o" cx="10.500" cy="10.500" r="6.500" /><path class="s" d="M15.800 15.800L21 21" /><path class="o" d="M7.800 10.500h5.400M10.500 7.800v5.400" />
   {/if}
 </svg>
 

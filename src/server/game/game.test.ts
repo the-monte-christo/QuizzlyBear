@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS, type Quiz } from '../../shared/quiz';
+import { autoReadMs, DEFAULT_SETTINGS, readMsFor, type Quiz } from '../../shared/quiz';
 import type { HostState, PlayerState } from '../../shared/protocol';
 import { Game, type GameIO } from './game';
 
+// Ohne Lesezeit, damit die Tests zum übrigen Ablauf bei drei Sekunden Countdown bleiben;
+// die Lesezeit hat unten ihren eigenen Abschnitt.
 const quiz = (over: Partial<Quiz> = {}): Quiz => ({
   title: 'Test',
   description: '',
-  settings: structuredClone(DEFAULT_SETTINGS),
+  settings: { ...structuredClone(DEFAULT_SETTINGS), timing: { readTime: 0 } },
   questions: [
     { id: 'a', type: 'mcsa', text: 'Eins?', time: 10, points: 1000, answer: { options: ['x', 'y'], correct: 0 } },
     { id: 'b', type: 'mcsa', text: 'Zwei?', time: 10, points: 1000, answer: { options: ['x', 'y'], correct: 1 } },
@@ -136,6 +138,93 @@ describe('Spielablauf', () => {
     game.setConnected(ben, false);
     game.answer(anna, { qIndex: 0, value: 0, ms: 100, seq: 1 });
     expect(host().phase).toBe('locked');
+  });
+});
+
+describe('Lesezeit', () => {
+  const withRead = (readTime: Quiz['settings']['timing']['readTime']) => {
+    const q = quiz();
+    q.settings.timing.readTime = readTime;
+    return q;
+  };
+
+  it('bemisst die automatische Lesezeit nach Textlänge und Bild, zwischen 3 und 12 Sekunden', () => {
+    expect(autoReadMs('Eins?', false)).toBe(3000);
+    expect(autoReadMs('x'.repeat(60), false)).toBe(5000);
+    expect(autoReadMs('x'.repeat(60), true)).toBe(6500);
+    expect(autoReadMs('x'.repeat(120), false)).toBe(8000);
+    expect(autoReadMs('x'.repeat(300), true)).toBe(12_000);
+    // eigene Angabe der Frage vor der Einstellung des Quiz
+    expect(readMsFor({ text: 'Eins?', readTime: 7 }, 'auto')).toBe(7000);
+    expect(readMsFor({ text: 'Eins?', readTime: 0 }, 5)).toBe(0);
+    expect(readMsFor({ text: 'Eins?' }, 5)).toBe(5000);
+  });
+
+  it('zeigt erst nur die Frage: Antworten zählen erst nach der Lesezeit, und erst dann läuft die Uhr', () => {
+    const { game, join, host, playerStates } = setup(withRead(5));
+    const anna = join('Anna');
+    join('Ben');
+    game.next();
+    expect(host().question?.readMs).toBe(5000);
+    vi.advanceTimersByTime(3000);
+    expect(host().phase).toBe('reading');
+    expect(host().readLeftMs).toBe(5000);
+    expect(playerStates.get(anna)?.question?.text).toBe('Eins?');
+
+    vi.advanceTimersByTime(2000);
+    expect(game.answer(anna, { qIndex: 0, value: 0, ms: 0, seq: 1 })).toEqual({ ok: false, error: 'locked' });
+    expect(game.playerState(anna)?.readLeftMs).toBe(3000); // Reconnect mitten in der Lesezeit
+
+    vi.advanceTimersByTime(3000);
+    expect(host().phase).toBe('question');
+    expect(host().remainingMs).toBe(10_000); // die volle Antwortzeit beginnt erst jetzt
+    expect(game.answer(anna, { qIndex: 0, value: 0, ms: 1000, seq: 2 })).toEqual({ ok: true });
+    vi.advanceTimersByTime(10_000 + 1000);
+    expect(host().phase).toBe('reveal');
+    expect(game.playerState(anna)?.result?.points).toBe(950); // 1000 · (1 − 1/10/2): die Lesezeit kostet nichts
+  });
+
+  it('nimmt eine Antwort an, die das Handy einen Wimpernschlag vor dem Server freigibt', () => {
+    const { game, join } = setup(withRead(5));
+    const anna = join('Anna');
+    join('Ben');
+    game.next();
+    vi.advanceTimersByTime(3000 + 4800);
+    expect(game.answer(anna, { qIndex: 0, value: 0, ms: 0, seq: 1 })).toEqual({ ok: true });
+  });
+
+  it('lässt den Host die Lesezeit abkürzen und im Spiel umstellen', () => {
+    const { game, join, host } = setup(withRead('auto'));
+    join('Anna');
+    expect(host().readTime).toBe('auto');
+    game.next();
+    vi.advanceTimersByTime(3000);
+    expect(host().phase).toBe('reading');
+    expect(host().readLeftMs).toBe(3000); // „Eins?“ ist kurz: Mindestzeit
+    game.next(); // Host: „Antworten zeigen“
+    expect(host().phase).toBe('question');
+    expect(host().remainingMs).toBe(10_000);
+
+    game.setReadTime(0);
+    game.setReadTime('unsinn'); // wird ignoriert
+    game.setReadTime(99);
+    expect(host().readTime).toBe(0);
+    vi.advanceTimersByTime(10_000 + 1000);
+    game.next(); // Rangliste
+    game.next(); // Frage 2
+    vi.advanceTimersByTime(3000);
+    expect(host().phase).toBe('question'); // ohne Lesezeit geht es direkt los
+  });
+
+  it('gibt einer Frage ihre eigene Lesezeit und kommt mit älteren Quizzen ohne die Einstellung zurecht', () => {
+    const q = quiz();
+    q.questions[0].readTime = 4;
+    delete (q.settings as Partial<Quiz['settings']>).timing; // so liegt ein früher importiertes Quiz in der Datenbank
+    const { game, join, host } = setup(q);
+    join('Anna');
+    expect(host().readTime).toBe('auto');
+    game.next();
+    expect(host().question?.readMs).toBe(4000);
   });
 });
 

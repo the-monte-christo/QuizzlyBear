@@ -150,6 +150,10 @@ export function attachSockets(io: Server, games: GameManager) {
       hostGame()?.setPhone(msg && typeof msg === 'object' ? msg : {});
     });
 
+    socket.on('host:read', (msg: { readTime?: unknown }) => {
+      hostGame()?.setReadTime(msg && typeof msg === 'object' ? msg.readTime : undefined);
+    });
+
     socket.on('host:kick', (msg: { playerId?: string }) => {
       const game = hostGame();
       if (!game || typeof msg?.playerId !== 'string') return;

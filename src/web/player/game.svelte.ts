@@ -1,8 +1,9 @@
 // Zustand der Handy-App: Verbindung, lokales Aufdecken, Zeitmessung, Antworten.
 //
 // Timing: Der Server schickt die Frage schon mit dem Countdown. Das Handy deckt sie nach
-// Ablauf des Countdowns selbst auf und misst die Antwortdauer mit performance.now() vom
-// Erscheinen der Antworten bis zum Tap. Diese Dauer geht an den Server.
+// Ablauf des Countdowns selbst auf, zeigt während der Lesezeit nur die Frage und misst die
+// Antwortdauer mit performance.now() vom Erscheinen der Antworten bis zum Tap. Diese Dauer
+// geht an den Server.
 
 import { io, type Socket } from 'socket.io-client';
 import type { AnswerAck, JoinAck, PlayerState, SocketAuth } from '../../shared/protocol';
@@ -44,6 +45,10 @@ class PlayerGame {
   error = $state('');
   /** Frage lokal aufgedeckt. */
   shown = $state(false);
+  /** Lesezeit: Die Frage steht da, die Antworten noch nicht. */
+  reading = $state(false);
+  /** Zeitpunkt (performance.now()), an dem die Lesezeit endet und die Antworten erscheinen. */
+  openAt = $state(0);
   /** Zeit lokal abgelaufen. */
   timeUp = $state(false);
   answer = $state<LocalAnswer | null>(null);
@@ -82,7 +87,7 @@ class PlayerGame {
     const s = this.state;
     if (!s) return 'join';
     // Aufgedeckt wird lokal – auch wenn der Server schon ein paar Millisekunden weiter ist
-    if (s.phase === 'countdown' || s.phase === 'question') return this.shown ? 'question' : 'countdown';
+    if (s.phase === 'countdown' || s.phase === 'reading' || s.phase === 'question') return this.shown ? 'question' : 'countdown';
     if (s.phase === 'locked') return 'question';
     return s.phase;
   }
@@ -110,7 +115,7 @@ class PlayerGame {
   /** Antwort abgeben oder ändern. Jede Änderung bekommt eine neue Zeit. */
   submit(value: unknown) {
     const s = this.state;
-    if (!s?.question || this.locked || !this.shown) return;
+    if (!s?.question || this.locked || !this.shown || this.reading) return;
     const ms = Math.max(0, Math.round(performance.now() - this.shownAt));
     const a: LocalAnswer = { value, ms, seq: ++this.seq, sent: false };
     this.answer = a;
@@ -170,13 +175,14 @@ class PlayerGame {
     this.state = s;
     const q = s.question;
 
-    if (q && (s.phase === 'countdown' || s.phase === 'question')) {
+    if (q && (s.phase === 'countdown' || s.phase === 'reading' || s.phase === 'question')) {
       const total = q.time * 1000;
       if (this.armed !== q.index) {
         // neue Frage
         this.armed = q.index;
         this.clearTimers();
         this.shown = false;
+        this.reading = false;
         this.timeUp = false;
         this.seq = s.myAnswer?.seq ?? 0;
         this.lastAcked = s.myAnswer ? { ...s.myAnswer, sent: true } : null;
@@ -186,12 +192,18 @@ class PlayerGame {
         if (s.phase === 'countdown') {
           const wait = s.countdownMs ?? 0;
           this.revealAt = performance.now() + wait;
-          this.revealTimer = setTimeout(() => this.show(total, total), wait);
+          this.revealTimer = setTimeout(() => this.read(q.readMs, total), wait);
+        } else if (s.phase === 'reading') {
+          this.read(s.readLeftMs ?? 0, total); // später Beitritt oder Reconnect mitten in der Lesezeit
         } else {
-          this.show(s.remainingMs ?? 0, total); // später Beitritt oder Reconnect mitten in der Frage
+          this.show(s.remainingMs ?? 0, total); // … oder mitten in der Frage
         }
+      } else if (s.phase === 'reading' && this.shown && this.reading) {
+        // gleiche Frage, neuer Zustand: nur bei deutlicher Abweichung neu ausrichten
+        const serverOpen = performance.now() + (s.readLeftMs ?? 0);
+        if (Math.abs(serverOpen - this.openAt) > 1500) this.read(s.readLeftMs ?? 0, total);
       } else if (s.phase === 'question' && this.shown) {
-        // gleiche Frage, neuer Zustand (Reconnect): nur bei deutlicher Abweichung neu ausrichten
+        // Weicht die Restzeit deutlich ab (Reconnect, oder der Host hat die Lesezeit abgekürzt), gilt der Server
         const serverDeadline = performance.now() + (s.remainingMs ?? 0);
         if (Math.abs(serverDeadline - this.deadline) > 1500) this.show(s.remainingMs ?? 0, total);
       }
@@ -199,6 +211,7 @@ class PlayerGame {
     }
 
     this.clearTimers();
+    this.reading = false;
     if (s.phase === 'locked') {
       this.shown = true;
       if (!this.answer && s.myAnswer) this.answer = { ...s.myAnswer, sent: true };
@@ -209,8 +222,22 @@ class PlayerGame {
     }
   }
 
+  /** Lesezeit: Frage zeigen, Antworten erst nach `remaining` ms. */
+  private read(remaining: number, total: number) {
+    this.clearTimers();
+    if (remaining <= 0) return this.show(total, total);
+    this.openAt = performance.now() + remaining;
+    this.deadline = this.openAt + total;
+    this.shown = true;
+    this.reading = true;
+    this.timeUp = false;
+    this.revealTimer = setTimeout(() => this.show(total, total), remaining);
+  }
+
+  /** Antworten zeigen; ab jetzt läuft die Antwortzeit. */
   private show(remaining: number, total: number) {
-    clearTimeout(this.lockTimer);
+    this.clearTimers();
+    this.reading = false;
     const now = performance.now();
     this.deadline = now + remaining;
     this.shownAt = this.deadline - total;

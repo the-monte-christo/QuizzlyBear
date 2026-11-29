@@ -1,13 +1,15 @@
 // Ein laufendes Spiel als Zustandsautomat:
 //
-//   lobby → [ countdown (3 s) → question → locked → reveal → leaderboard ]* → final
+//   lobby → [ countdown (3 s) → reading → question → locked → reveal → leaderboard ]* → final
 //
+// reading ist die Lesezeit: Die Frage steht da, die Antworten kommen erst danach, und erst dann
+// läuft die Uhr. Ohne Lesezeit (0) entfällt die Phase.
 // Der Host schaltet mit „weiter“. Eine Frage endet von selbst, wenn die Zeit um ist oder
 // alle verbundenen Spieler geantwortet haben. Die Klasse kennt kein Socket.io – sie spricht
 // nur über GameIO, damit sie sich mit Fake-Timern testen lässt.
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import type { Question, Quiz, QuizSettings } from '../../shared/quiz';
+import { mergeSettings, READ_MAX, readMsFor, type Question, type Quiz, type QuizSettings, type ReadTime } from '../../shared/quiz';
 import {
   COUNTDOWN_MS,
   GRACE_MS,
@@ -68,6 +70,9 @@ interface Current {
   pub: PublicQuestion;
   answers: Map<string, { value: unknown; ms: number; seq: number }>;
   countdownEndsAt: number;
+  /** Lesezeit dieser Frage in ms und der Zeitpunkt, an dem sie endet. */
+  readMs: number;
+  readEndsAt: number;
   endsAt: number;
   /** Bis wann der Server nach Zeitablauf noch Antworten annimmt. */
   graceUntil: number;
@@ -86,6 +91,7 @@ export class Game {
   private joinCounter = 0;
   private cur?: Current;
   private phone: PhoneSettings;
+  private readTime: ReadTime;
   private settings: QuizSettings;
   private pollResults = new Map<string, { counts: number[]; total: number }>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -100,8 +106,10 @@ export class Game {
     private io: GameIO,
   ) {
     this.pin = pin;
-    this.settings = quiz.settings;
-    this.phone = { ...quiz.settings.phone };
+    // Früher gespeicherte Quizze kennen neuere Einstellungen noch nicht: Standardwerte ergänzen
+    this.settings = mergeSettings(quiz.settings);
+    this.phone = { ...this.settings.phone };
+    this.readTime = this.settings.timing.readTime;
     this.rng = createRng(Number(pin) ^ (Date.now() & 0xffffff));
   }
 
@@ -192,6 +200,8 @@ export class Game {
     switch (this.phase) {
       case 'lobby':
         return this.startQuestion(0);
+      case 'reading':
+        return this.activate(); // Lesezeit abkürzen: Die Runde ist fertig mit Lesen
       case 'question':
         return this.lock('host');
       case 'reveal': {
@@ -215,6 +225,13 @@ export class Game {
     }
   }
 
+  /** Lesezeit für die folgenden Fragen umstellen ('auto' oder feste Sekunden, 0 = aus). */
+  setReadTime(value: unknown) {
+    if (value !== 'auto' && !(typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= READ_MAX)) return;
+    this.readTime = value;
+    this.sendHost();
+  }
+
   setPhone(patch: Partial<PhoneSettings>) {
     if (typeof patch.showQuestion === 'boolean') this.phone.showQuestion = patch.showQuestion;
     if (typeof patch.showAnswerText === 'boolean') this.phone.showAnswerText = patch.showAnswerText;
@@ -231,6 +248,7 @@ export class Game {
     const answer = logic.resolve ? logic.resolve(raw.answer, (id) => this.pollResults.get(id)) : raw.answer;
     const q: Question = { ...raw, answer };
     const now = Date.now();
+    const readMs = readMsFor(q, this.readTime);
     const pub: PublicQuestion = {
       index,
       total: this.quiz.questions.length,
@@ -239,6 +257,7 @@ export class Game {
       text: q.text,
       image: q.image,
       time: q.time,
+      readMs,
       maxPoints: logic.scoring === 'none' ? 0 : q.points,
       scoring: logic.scoring,
       data: logic.toPublic(answer, this.rng),
@@ -250,17 +269,31 @@ export class Game {
       pub,
       answers: new Map(),
       countdownEndsAt: now + COUNTDOWN_MS,
-      endsAt: now + COUNTDOWN_MS + q.time * 1000,
+      readMs,
+      readEndsAt: now + COUNTDOWN_MS + readMs,
+      endsAt: now + COUNTDOWN_MS + readMs + q.time * 1000,
       graceUntil: 0,
     };
     this.phase = 'countdown';
     this.broadcast();
-    this.setTimer(COUNTDOWN_MS, () => this.activate());
+    this.setTimer(COUNTDOWN_MS, () => this.startReading());
+  }
+
+  private startReading() {
+    const cur = this.cur!;
+    if (cur.readMs <= 0) return this.activate();
+    const now = Date.now();
+    cur.readEndsAt = now + cur.readMs;
+    cur.endsAt = cur.readEndsAt + cur.q.time * 1000;
+    this.phase = 'reading';
+    this.broadcast();
+    this.setTimer(cur.readMs, () => this.activate());
   }
 
   private activate() {
     const cur = this.cur!;
     const now = Date.now();
+    cur.readEndsAt = Math.min(cur.readEndsAt, now);
     cur.endsAt = now + cur.q.time * 1000;
     this.phase = 'question';
     this.broadcast();
@@ -288,7 +321,8 @@ export class Game {
     const open =
       this.phase === 'question' ||
       // Der Client deckt lokal auf und kann minimal vor dem Server „aktiv“ sein
-      (this.phase === 'countdown' && Date.now() >= cur.countdownEndsAt - 250) ||
+      (this.phase === 'countdown' && cur.readMs <= 0 && Date.now() >= cur.countdownEndsAt - 250) ||
+      (this.phase === 'reading' && Date.now() >= cur.readEndsAt - 250) ||
       (this.phase === 'locked' && Date.now() <= cur.graceUntil);
     if (!open) return { ok: false, error: 'locked' };
 
@@ -433,6 +467,7 @@ export class Game {
       qTotal: this.quiz.questions.length,
       question: showQ ? cur.pub : undefined,
       countdownMs: cur && this.phase === 'countdown' ? Math.max(0, cur.countdownEndsAt - now) : undefined,
+      readLeftMs: cur && this.phase === 'reading' ? Math.max(0, cur.readEndsAt - now) : undefined,
       remainingMs: cur && this.phase === 'question' ? Math.max(0, cur.endsAt - now) : undefined,
       lockReason: cur && this.phase === 'locked' ? cur.lockReason : undefined,
       phone: { ...this.phone },
@@ -445,6 +480,7 @@ export class Game {
     const state: HostState = {
       ...this.base(),
       role: 'host',
+      readTime: this.readTime,
       players: [...this.players.values()]
         .sort((a, b) => a.joined - b.joined)
         .map((p) => ({ id: p.id, name: p.name, connected: p.connected })),

@@ -2,9 +2,10 @@
 // Der Server schickt bei jedem Phasenwechsel einen vollständigen Zustand („state“).
 // Damit ist ein Reconnect trivial: Der neu verbundene Client bekommt denselben Zustand.
 
-import type { ImageRef, QuestionType } from './quiz';
+import type { ImageRef, QuestionType, ReadTime } from './quiz';
 
-export type Phase = 'lobby' | 'countdown' | 'question' | 'locked' | 'reveal' | 'leaderboard' | 'final';
+// reading = Lesezeit: Die Frage steht schon da, die Antworten erscheinen erst danach – und erst dann läuft die Uhr.
+export type Phase = 'lobby' | 'countdown' | 'reading' | 'question' | 'locked' | 'reveal' | 'leaderboard' | 'final';
 
 /** Warum eine Frage gesperrt wurde. */
 export type LockReason = 'time' | 'all' | 'host';
@@ -25,6 +26,8 @@ export interface PublicQuestion {
   image?: ImageRef;
   /** Antwortzeit in Sekunden. */
   time: number;
+  /** Lesezeit vor der Antwortzeit in ms (0 = die Antworten erscheinen sofort). */
+  readMs: number;
   maxPoints: number;
   scoring: Scoring;
   /** Typspezifische öffentliche Daten (z. B. Antwortoptionen). */
@@ -75,6 +78,8 @@ interface BaseState {
   question?: PublicQuestion;
   /** Restzeit des Countdowns in ms (nur Phase countdown). */
   countdownMs?: number;
+  /** Rest der Lesezeit in ms (nur Phase reading). */
+  readLeftMs?: number;
   /** Restzeit der Frage in ms (nur Phase question). */
   remainingMs?: number;
   lockReason?: LockReason;
@@ -83,6 +88,8 @@ interface BaseState {
 
 export interface HostState extends BaseState {
   role: 'host';
+  /** Lesezeit, die gerade für das Spiel gilt (der Host kann sie umstellen). */
+  readTime: ReadTime;
   players: PlayerInfo[];
   /** Anzahl der Spieler, die schon geantwortet haben. */
   answered: number;
